@@ -1,0 +1,12 @@
+*
+!Dockerfile
+!runtime/
+!runtime/guest.mjs
+!runtime/start.mjs
+!runtime/control.mjs
+!runtime/host-tools.mjs
+!runtime/protocol.mjs
+!runtime/guest-relay.mjs
+!runtime/agent-config.mjs
+!runtime/tool-config.mjs
+!runtime/json-settings.mjs
