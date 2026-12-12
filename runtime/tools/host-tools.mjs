@@ -1,11 +1,24 @@
 // Guest-side MCP server. It requests host actions but cannot approve or execute them.
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import readline from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { HOST_TOOL_TIMEOUT_SECONDS, HOST_TOOLS_URL } from './protocol.mjs';
+import { HOST_TOOL_TIMEOUT_SECONDS, HOST_TOOLS_URL } from '../protocol.mjs';
+
+const GrantScope = Object.freeze({ SESSION: 'session', PERMANENT: 'permanent' });
+const RequestKind = Object.freeze({ COMMAND: 'command', DIRECTORY: 'directory' });
+const RequestStatus = Object.freeze({
+  PENDING: 'pending',
+  RUNNING: 'running',
+  APPROVED: 'approved',
+  DENIED: 'denied',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+  EXPIRED: 'expired',
+});
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const FAILED_STATUSES = ['denied', 'expired', 'failed'];
+const FAILED_STATUSES = [RequestStatus.DENIED, RequestStatus.EXPIRED, RequestStatus.FAILED];
 const REASON_SCHEMA = {
   type: 'string',
   minLength: 1,
@@ -13,15 +26,18 @@ const REASON_SCHEMA = {
   description: 'Concrete reason this is needed for the user’s task.',
 };
 
+// Keep prose readable in Markdown and send a single paragraph over MCP.
+function readInstructions(filename) {
+  const markdown = readFileSync(new URL(filename, import.meta.url), 'utf8');
+  return markdown.trim().replace(/[\r\n]+/g, ' ');
+}
+
+const SERVER_INSTRUCTIONS = readInstructions('server-instructions.md');
+
 export const TOOLS = [
   {
     name: 'request_directory_access',
-    description: 'Request access to a specific HOST directory only when required for the user’s task. '
-      + 'Use the guest working directory and existing /linked folders first. Do NOT use this by default to explore more of '
-      + 'the project, discover unrelated files, or broaden access speculatively. Give a concrete task-related reason. '
-      + 'A person must approve on the host. A new mount restarts the container and resumes the saved session. '
-      + 'The call waits for the decision automatically; do not poll or end the task merely because approval is pending. '
-      + 'Session access lasts only until this launcher exits; permanent access survives later launches.',
+    description: readInstructions('request-directory-access.md'),
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -38,7 +54,7 @@ export const TOOLS = [
           description: 'Link name under /linked; defaults to the folder name.',
         },
         writable: { type: 'boolean', default: false },
-        scope: { type: 'string', enum: ['session', 'permanent'], default: 'session' },
+        scope: { type: 'string', enum: Object.values(GrantScope), default: GrantScope.SESSION },
         reason: REASON_SCHEMA,
       },
     },
@@ -46,13 +62,7 @@ export const TOOLS = [
   },
   {
     name: 'run_host_command',
-    description: 'Request a command on the HOST, outside Docker, only when the task needs a host operation. '
-      + 'Use the guest shell for ordinary project work. EVERY invocation requires a new single-use human approval, '
-      + 'including repeats of an identical command. No approvals are saved. The default working directory is '
-      + 'host_command_root from this project’s .agentbox/config.json, or the project directory if unset. '
-      + 'Pass an argument array; there is no implicit shell. This call waits for human approval AND command execution, '
-      + 'then returns the actual output and exit code. Keep the task active until the result arrives and report it. '
-      + 'There is no separate status-fetch step. Do not resubmit a command just because approval is pending.',
+    description: readInstructions('run-host-command.md'),
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -77,23 +87,17 @@ function writeMessage(message) {
 }
 
 /** Collect and decode the gateway's JSON response. */
-function readHostResponse(response) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    response.on('data', chunk => chunks.push(chunk));
-    response.on('error', reject);
-    response.on('end', () => {
-      try {
-        const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        if (response.statusCode !== 200) {
-          throw new Error(result.error || 'Host bridge unavailable.');
-        }
-        resolve(result);
-      } catch (error) {
-        reject(error);
-      }
-    });
-  });
+async function readHostResponse(response) {
+  const chunks = [];
+  for await (const chunk of response) {
+    chunks.push(chunk);
+  }
+
+  const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (response.statusCode !== 200) {
+    throw new Error(result.error || 'Host bridge unavailable.');
+  }
+  return result;
 }
 
 /** Send a gateway request with enough time for its expected host operation. */
@@ -103,13 +107,13 @@ function hostRequest(message, timeoutSeconds = 10) {
     const request = http.request(HOST_TOOLS_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-    }, response => {
-      readHostResponse(response).then(resolve, reject);
-    });
+    }, response => resolve(readHostResponse(response)));
+
     request.on('error', reject);
     request.setTimeout(timeoutSeconds * 1000, () => {
       request.destroy(new Error('Host request timed out.'));
     });
+
     request.end(JSON.stringify(message));
   });
 }
@@ -127,46 +131,55 @@ function reportProgress(token, progress, message) {
 }
 
 /** Submit one action and keep this call open until its host result arrives. */
-async function requestHostAction(name, argumentsToTool, progressToken) {
+async function requestHostAction(kind, argumentsToTool, progressToken) {
   const pending = await hostRequest({
     operation: 'submit',
-    kind: name === 'run_host_command' ? 'command' : 'directory',
+    kind,
     arguments: argumentsToTool,
   });
+
   reportProgress(
     progressToken, 0,
-    'Awaiting HOST approval. Review in a separate host terminal: agentbox approvals --watch.',
+    'Awaiting HOST approval. Review the host popup, or use another host terminal: agentbox approvals --watch.',
   );
+
   const result = await hostRequest({
     operation: 'wait',
     request_id: pending.request_id,
   }, HOST_TOOL_TIMEOUT_SECONDS);
+
   reportProgress(progressToken, 1, `Host request ${result.status}.`);
   return result;
 }
 
-/** Dispatch a known tool and convert its result into MCP content. */
-async function callTool(name, argumentsToTool, progressToken) {
-  let result;
+/** Reject unknown tools before submitting anything to the host. */
+function requestKind(name) {
   switch (name) {
     case 'request_directory_access':
+      return RequestKind.DIRECTORY;
     case 'run_host_command':
-      result = await requestHostAction(name, argumentsToTool, progressToken);
-      break;
-    case 'host_request_status':
-      // Support cached old catalogs; this tool is no longer advertised.
-      result = await hostRequest({
-        operation: 'status',
-        request_id: argumentsToTool.request_id,
-      });
-      break;
+      return RequestKind.COMMAND;
     default:
       throw new Error('Unknown Agentbox host tool.');
   }
-  return {
-    isError: FAILED_STATUSES.includes(result.status),
-    content: [{ type: 'text', text: JSON.stringify(result) }],
-  };
+}
+
+/** Return tool errors as MCP content so the agent can explain the failure. */
+async function callTool(params) {
+  try {
+    const kind = requestKind(params?.name);
+    const result = await requestHostAction(kind, params.arguments || {}, params._meta?.progressToken);
+
+    return {
+      isError: FAILED_STATUSES.includes(result.status),
+      content: [{ type: 'text', text: JSON.stringify(result) }],
+    };
+  } catch (error) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: error.message }],
+    };
+  }
 }
 
 /** Negotiate the MCP version and describe the approval workflow. */
@@ -178,10 +191,7 @@ function initializeClient(requestedVersion) {
     protocolVersion,
     capabilities: { tools: {} },
     serverInfo: { name: 'agentbox-host-tools', version: '1.1.0' },
-    instructions: 'Host operations always need approval in a separate host terminal. '
-      + 'Request directory access only for a specific need in the user’s task, never for default exploration. '
-      + 'Host tool calls wait and return their final results automatically. Do not conclude the task merely '
-      + 'because approval is pending. Wait for the result, report the actual command output, and do not resubmit or poll.',
+    instructions: SERVER_INSTRUCTIONS,
   };
 }
 
@@ -190,6 +200,7 @@ async function handle(message) {
   if (!Object.hasOwn(message, 'id')) {
     return;
   }
+
   const response = { jsonrpc: '2.0', id: message.id };
   switch (message.method) {
     case 'initialize':
@@ -202,22 +213,12 @@ async function handle(message) {
       response.result = { tools: TOOLS };
       break;
     case 'tools/call':
-      try {
-        response.result = await callTool(
-          message.params?.name,
-          message.params?.arguments || {},
-          message.params?._meta?.progressToken,
-        );
-      } catch (error) {
-        response.result = {
-          isError: true,
-          content: [{ type: 'text', text: error.message }],
-        };
-      }
+      response.result = await callTool(message.params);
       break;
     default:
       response.error = { code: -32601, message: 'Method not found.' };
   }
+
   writeMessage(response);
 }
 

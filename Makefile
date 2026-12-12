@@ -8,9 +8,9 @@ install: build
 	sh scripts/install.sh
 
 check: build
-	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
-	for file in runtime/*.mjs tests/*.mjs; do node --check "$$file" || exit; done
-	AGENTBOX_HOST_TOOLS=0 node --test tests/*.test.mjs
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests --buffer
+	for file in runtime/*.mjs runtime/tools/*.mjs tests/*.mjs; do node --check "$$file" || exit; done
+	AGENTBOX_HOST_TOOLS=0 node --test --test-reporter=spec tests/*.test.mjs
 	sh -n scripts/install.sh
 	sh -n scripts/copy-application.sh
 

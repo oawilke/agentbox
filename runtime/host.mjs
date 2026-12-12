@@ -11,6 +11,7 @@ export { serve } from './host-relay.mjs';
 function main() {
   const [agent, containerId] = process.argv.slice(2);
   const auth = resolveHostAuth(agent);
+
   const child = spawn(process.env.AGENTBOX_DOCKER, [
     'exec', '-i', containerId, 'node', '/opt/agentbox/runtime/guest.mjs',
   ], {
@@ -27,6 +28,7 @@ function main() {
       announcedReady = true;
     }
   });
+
   process.on('SIGTERM', () => {
     child.kill();
     process.exit();

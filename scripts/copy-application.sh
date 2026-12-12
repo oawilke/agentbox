@@ -5,10 +5,10 @@ source_directory=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 destination_directory=${1:?Usage: copy-application.sh DESTINATION}
 
 mkdir -p "$destination_directory"
-for file in Dockerfile .dockerignore README.md; do
+for file in Dockerfile .dockerignore README.md LICENSE; do
     install -m 644 "$source_directory/$file" "$destination_directory/$file"
 done
-for directory in core runtime docs; do
+for directory in core runtime runtime/tools docs; do
     mkdir -p "$destination_directory/$directory"
     for file in "$source_directory/$directory/"*; do
         [ -f "$file" ] || continue

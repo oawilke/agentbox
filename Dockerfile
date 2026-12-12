@@ -16,9 +16,12 @@ RUN set -eu; \
     ln -s /agent-data /home/node; \
     chown "$BOX_UID:$BOX_GID" /agent-data
 # Host authentication and relay implementation stay outside the image.
-COPY runtime/guest.mjs runtime/start.mjs runtime/control.mjs runtime/host-tools.mjs \
+COPY runtime/guest.mjs runtime/start.mjs runtime/control.mjs \
      runtime/protocol.mjs runtime/guest-relay.mjs runtime/agent-config.mjs \
      runtime/tool-config.mjs runtime/json-settings.mjs /opt/agentbox/runtime/
+COPY runtime/tools/host-tools.mjs runtime/tools/server-instructions.md \
+     runtime/tools/request-directory-access.md runtime/tools/run-host-command.md \
+     /opt/agentbox/runtime/tools/
 # Settings, logins, sessions, caches, and ordinary temporary files all live in
 # this persistent mount. /home/node remains an alias for older saved paths.
 ENV HOME=/agent-data \

@@ -1,9 +1,10 @@
 // Host-only authentication. These headers must never travel to the guest.
 import { execFileSync } from 'node:child_process';
+import { Agent, CredentialMode, Provider } from './protocol.mjs';
 
 const TOKEN_REFRESH_INTERVAL_MS = 60_000;
 const PI_AUTH_TIMEOUT_MS = 45_000;
-const OPENAI_PROVIDERS = ['openai', 'openai-codex'];
+const OPENAI_PROVIDERS = [Provider.OPENAI, Provider.OPENAI_CODEX];
 
 /** Prefer Claude OAuth, falling back to the host's Anthropic API key. */
 function claudeAuth(environment) {
@@ -14,10 +15,11 @@ function claudeAuth(environment) {
       'Set CLAUDE_CODE_OAUTH_TOKEN (from host claude setup-token) or ANTHROPIC_API_KEY on the host.',
     );
   }
+
   return {
-    provider: 'anthropic',
-    mode: token ? 'oauth' : 'key',
-    /** Build headers on the host; callers must never send them to the guest. */
+    provider: Provider.ANTHROPIC,
+    mode: token ? CredentialMode.OAUTH : CredentialMode.KEY,
+
     headers() {
       if (token) {
         return { authorization: `Bearer ${token}` };
@@ -32,6 +34,7 @@ function readPiToken(executable, provider) {
   const argumentsToPi = [
     'auth', 'print-bearer-token', '--provider', provider, '--min-expiry', '2m',
   ];
+
   // Pi's stderr can contain secrets. Report a safe error in the caller instead.
   return execFileSync(executable, argumentsToPi, {
     cwd: '/',
@@ -56,17 +59,19 @@ function codexAccountId(token) {
 function refreshingPiAuth(environment, provider, initialToken) {
   let token = initialToken;
   let refreshAt = Date.now() + TOKEN_REFRESH_INTERVAL_MS;
+
   return {
     provider,
-    mode: 'oauth',
-    /** Refresh through Pi when needed and attach the provider's account header. */
+    mode: CredentialMode.OAUTH,
+
     headers() {
       if (Date.now() >= refreshAt) {
         token = readPiToken(environment.AGENTBOX_HOST_PI, provider);
         refreshAt = Date.now() + TOKEN_REFRESH_INTERVAL_MS;
       }
+
       const headers = { authorization: `Bearer ${token}` };
-      if (provider === 'openai-codex') {
+      if (provider === Provider.OPENAI_CODEX) {
         headers['chatgpt-account-id'] = codexAccountId(token);
       }
       return headers;
@@ -84,12 +89,14 @@ function piAuth(environment) {
     if (!OPENAI_PROVIDERS.includes(provider)) {
       throw new Error('Unknown AGENTBOX_PROVIDER.');
     }
+
     let token;
     try {
       token = readPiToken(environment.AGENTBOX_HOST_PI, provider);
     } catch {
       continue;
     }
+
     if (token) {
       return refreshingPiAuth(environment, provider, token);
     }
@@ -102,7 +109,7 @@ function piAuth(environment) {
 
 /** Select the host credential source for the chosen agent. */
 export function resolveHostAuth(agent, environment = process.env) {
-  if (agent === 'claude') {
+  if (agent === Agent.CLAUDE) {
     return claudeAuth(environment);
   }
   return piAuth(environment);

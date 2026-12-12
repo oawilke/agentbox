@@ -59,6 +59,16 @@ def bind_mount(source: Path, target: str, readonly=False) -> str:
     fields = ['type=bind', f'source={source}', f'target={target}', 'bind-recursive=disabled']
     if readonly:
         fields.append('readonly')
+    return mount_options(fields)
+
+
+def excluded_mount(target: str) -> str:
+    """Cover a folder with an empty, read-only filesystem owned by root."""
+    return mount_options(['type=tmpfs', f'target={target}', 'tmpfs-mode=0700', 'readonly'])
+
+
+def mount_options(fields) -> str:
+    """Serialize mount fields without losing commas inside paths."""
     output = io.StringIO()
     csv.writer(output, lineterminator='\n').writerow(fields)
     return output.getvalue().rstrip('\n')

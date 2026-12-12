@@ -28,6 +28,7 @@ function forwardProviderResponse(response, stream) {
     response.destroy();
     return;
   }
+
   const status = response.statusCode;
   if (status < 200 || status >= 300) {
     // Error bodies and redirects can echo a rejected key. Return a safe message.
@@ -38,6 +39,7 @@ function forwardProviderResponse(response, stream) {
     response.resume();
     return;
   }
+
   stream.respond({ ':status': status, ...selectHeaders(response.headers, RESPONSE_HEADERS) });
   response.pipe(stream);
 }
@@ -58,9 +60,11 @@ function forwardModelRequest(stream, headers, auth, send) {
   };
   try {
     Object.assign(outboundHeaders, auth.headers());
+
     const upstream = send(url, { method: 'POST', headers: outboundHeaders }, response => {
       forwardProviderResponse(response, stream);
     });
+
     upstream.on('error', () => sendRelayError(stream, 502, 'Provider connection failed.'));
     upstream.setTimeout(PROVIDER_IDLE_TIMEOUT_MS, () => upstream.destroy());
     stream.on('close', () => upstream.destroy());
@@ -80,6 +84,7 @@ function handleRelayStream(stream, headers, auth, onReady, send) {
     onReady();
     return;
   }
+
   forwardModelRequest(stream, headers, auth, send);
 }
 

@@ -14,6 +14,7 @@ function forwardGuestRequest(relay, request, response) {
     ':path': request.url,
     ...selectHeaders(request.headers, ['content-type', ...REQUEST_HEADERS]),
   };
+
   let stream;
   try {
     stream = relay.request(headers);
@@ -29,12 +30,14 @@ function forwardGuestRequest(relay, request, response) {
     );
     stream.pipe(response);
   });
+
   stream.on('error', () => {
     if (!response.headersSent) {
       response.writeHead(502);
     }
     response.end();
   });
+
   response.on('close', () => stream.close());
   request.on('error', () => stream.close());
   request.pipe(stream);

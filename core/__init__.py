@@ -1,1 +1,1 @@
-"""Host-side Agentbox launcher. The guest runtime lives in runtime/*.mjs."""
+"""Host-side Agentbox launcher. The guest code lives in runtime/."""

@@ -5,7 +5,7 @@ import { HOST_TOOLS_PORT } from './protocol.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_PENDING_REQUESTS = 16;
-const ALLOWED_OPERATIONS = ['submit', 'status', 'wait'];
+const ALLOWED_OPERATIONS = ['submit', 'wait'];
 const pendingResponses = new Map();
 let nextRequestId = 0;
 
@@ -22,9 +22,11 @@ function forwardToHost(body, response) {
     if (!ALLOWED_OPERATIONS.includes(message.operation)) {
       throw new Error('Unsupported request.');
     }
+
     const id = ++nextRequestId;
     pendingResponses.set(id, response);
     response.on('close', () => pendingResponses.delete(id));
+
     // Assign the ID last so the caller cannot overwrite it.
     process.stdout.write(JSON.stringify({ ...message, id }) + '\n');
   } catch {
@@ -55,6 +57,7 @@ function handleGuestRequest(request, response) {
       chunks.push(chunk);
     }
   });
+
   request.on('error', () => response.destroy());
   request.on('end', () => {
     forwardToHost(Buffer.concat(chunks).toString('utf8'), response);
@@ -69,6 +72,7 @@ function handleHostReply(line) {
     if (!response) {
       return;
     }
+
     pendingResponses.delete(message.id);
     if (message.error) {
       reply(response, 400, { error: message.error });

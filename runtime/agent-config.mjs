@@ -2,9 +2,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { updateJsonFile } from './json-settings.mjs';
-import { RELAY_URL } from './protocol.mjs';
+import { settingsSection, updateJsonFile } from './json-settings.mjs';
+import { Agent, CredentialMode, Provider, RELAY_URL } from './protocol.mjs';
 import { configureHostTools } from './tool-config.mjs';
+
+const AuthMode = Object.freeze({ HOST: 'host', CONTAINER: 'container' });
 
 /** Create the JWT-shaped placeholder required by Pi's Codex provider. */
 function codexPlaceholderToken() {
@@ -21,12 +23,13 @@ function configurePi(home, provider) {
   fs.mkdirSync(directory, { recursive: true });
 
   updateJsonFile(path.join(directory, 'models.json'), settings => {
-    settings.providers ??= {};
-    settings.providers[provider] = {
-      baseUrl: RELAY_URL + (provider === 'openai' ? '/v1' : ''),
-      apiKey: provider === 'openai' ? 'agentbox-placeholder' : codexPlaceholderToken(),
+    const providers = settingsSection(settings, 'providers');
+    providers[provider] = {
+      baseUrl: RELAY_URL + (provider === Provider.OPENAI ? '/v1' : ''),
+      apiKey: provider === Provider.OPENAI ? 'agentbox-placeholder' : codexPlaceholderToken(),
     };
   });
+
   updateJsonFile(path.join(directory, 'settings.json'), settings => {
     settings.transport = 'sse';
     settings.defaultProvider = provider;
@@ -49,13 +52,14 @@ function codexArguments(useHostLogin) {
     // Containers have no desktop keychain; save native login in the persistent home.
     settings.push('cli_auth_credentials_store="file"');
   }
+
   return settings.flatMap(setting => ['-c', setting]);
 }
 
 /** Give Claude a relay address and a placeholder for its selected auth mode. */
 function configureClaude(environment, mode) {
   environment.ANTHROPIC_BASE_URL = RELAY_URL;
-  if (mode === 'oauth') {
+  if (mode === CredentialMode.OAUTH) {
     environment.CLAUDE_CODE_OAUTH_TOKEN = 'sk-ant-oat01-agentbox-placeholder';
   } else {
     environment.ANTHROPIC_API_KEY = 'sk-ant-agentbox-placeholder';
@@ -65,19 +69,21 @@ function configureClaude(environment, mode) {
 /** Prepare the guest environment and arguments without changing user CLI arguments. */
 export function configureAgent(agent, provider, mode, argumentsToForward, home = os.homedir()) {
   const environment = { ...process.env };
-  const useHostLogin = provider !== 'container';
+  const useHostLogin = provider !== AuthMode.CONTAINER;
   let extraArguments = [];
 
   switch (agent) {
-    case 'pi':
+    case Agent.PI:
       if (useHostLogin) {
         configurePi(home, provider);
       }
       break;
-    case 'codex':
+
+    case Agent.CODEX:
       extraArguments = codexArguments(useHostLogin);
       break;
-    case 'claude':
+
+    case Agent.CLAUDE:
       if (useHostLogin) {
         configureClaude(environment, mode);
       }
@@ -89,5 +95,6 @@ export function configureAgent(agent, provider, mode, argumentsToForward, home =
   if (environment.AGENTBOX_HOST_TOOLS === '1') {
     extraArguments.push(...configureHostTools(agent, home));
   }
+
   return { environment, arguments: [...extraArguments, ...argumentsToForward] };
 }

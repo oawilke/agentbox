@@ -1,4 +1,12 @@
-// Shared relay rules. No provider credential belongs in this module.
+// Agent and credential values shared by the host and guest runtimes.
+export const Agent = Object.freeze({ PI: 'pi', CODEX: 'codex', CLAUDE: 'claude' });
+export const CredentialMode = Object.freeze({ OAUTH: 'oauth', KEY: 'key', NATIVE: 'native' });
+export const Provider = Object.freeze({
+  OPENAI: 'openai',
+  OPENAI_CODEX: 'openai-codex',
+  ANTHROPIC: 'anthropic',
+});
+
 export const RELAY_PORT = 7349;
 export const RELAY_URL = `http://127.0.0.1:${RELAY_PORT}`;
 export const HOST_TOOLS_PORT = 7350;
@@ -17,17 +25,17 @@ const ANTHROPIC_PATHS = [
 /** Resolve only allowlisted provider routes; guest headers cannot choose a host. */
 export function destination(provider, requestPath) {
   switch (provider) {
-    case 'anthropic':
+    case Provider.ANTHROPIC:
       if (ANTHROPIC_PATHS.includes(requestPath)) {
         return 'https://api.anthropic.com' + requestPath;
       }
       break;
-    case 'openai':
+    case Provider.OPENAI:
       if (requestPath === '/v1/responses') {
         return 'https://api.openai.com/v1/responses';
       }
       break;
-    case 'openai-codex':
+    case Provider.OPENAI_CODEX:
       if (requestPath === '/codex/responses' || requestPath === '/v1/responses') {
         return 'https://chatgpt.com/backend-api/codex/responses';
       }
